@@ -1,3 +1,4 @@
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,23 +24,65 @@ int main() {
     /* PART 1 TODO: Implement a DNS nameserver for the cs.utexas.edu zone */
 
     /* 1. Create a **UDP** socket */
-
+	sockfd = socket(AF_INET, SOCK_DGRAM, 0);
+	if (sockfd < 0) {
+		perror("socket");
+		exit(1);
+	}
     /* 2. Initialize the server address (INADDR_ANY, DNS_PORT) */
     /*    and bind the socket to this address. */
-
+	memset(&server_addr, 0, sizeof(server_addr));
+	server_addr.sin_family = AF_INET;
+	server_addr.sin_addr.s_addr = htonl(INADDR_ANY);
+	server_addr.sin_port = htons(DNS_PORT);
+	if(bind(sockfd, (struct sockaddr *)&server_addr, sizeof(server_addr)) < 0) {
+		perror("bind");
+		close(sockfd);
+		exit(1);
+	}
     /* 3. Initialize a TDNS server context using TDNSInit(). */
     /*    This context will be used for all subsequent TDNS library calls. */
+	struct TDNSServerContext *ctx = TDNSInit();
 
     /* 4. Create the cs.utexas.edu zone with TDNSCreateZone(). */
     /*    - Add an A record for cs.utexas.edu using TDNSAddRecord(). */
     /*    - Add an A record for aquila.cs.utexas.edu. */
 
+	TDNSCreateZone(ctx, "cs.utexas.edu");
+	
+	//A record for cs.utexas.edu
+	TDNSAddRecord(ctx, "cs.utexas.edu", "", "50.0.0.1", NULL);
+
+	// A record for aquila.cs.utexas.edu
+	TDNSAddRecord(ctx, "cs.utexas.edu", "aquila", "50.0.0.2", NULL);
+
     /* 5. Enter a loop to receive incoming DNS messages */
     /*    and parse each message using TDNSParseMsg(). */
+	while(1) {
+		ssize_t n = recvfrom(sockfd, buffer, BUFFER_SIZE, 0, (struct sockaddr *)&client_addr, &client_len); 
+	if (n < 0) {
+		perror("recvfrom");
+		continue;
+	}
+	struct TDNSParseResult parsed;
+	memset(&parsed, 0, sizeof(parsed));
+	uint8_t msg_type = TDNSParseMsg(buffer, (uint64_t)n, &parsed);
 
     /* 6. If the message is a query for A, AAAA, or NS records: */
     /*      - Look up the record with TDNSFind() and send a response. */
     /*    Otherwise, ignore the message. */
-
-    return 0;
+	if(msg_type == TDNS_QUERY) {
+		if (parsed.qtype == A || parsed.qtype == AAAA || parsed.qtype == NS) {
+			struct TDNSFindResult result;
+			memset(&result, 0, sizeof(result));
+			(void)TDNSFind(ctx, &parsed, &result);
+			
+			if(result.len > 0) {
+				sendto(sockfd, result.serialized, result.len, 0, (struct sockaddr *)&client_addr, client_len);
+			}
+		}
+	}
+	}
+	close(sockfd);
+	return 0;
 }
